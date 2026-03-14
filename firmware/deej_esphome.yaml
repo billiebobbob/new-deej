@@ -1,0 +1,161 @@
+substitutions:
+  device_name: deej-sound
+  wifi_ssid: "TU_SSID"
+  wifi_password: "TU_PASSWORD"
+  host_ip: "192.168.1.100"   # IP de tu PC/Mac
+  udp_port: "16990"
+
+esphome:
+  name: ${device_name}
+  friendly_name: DEEJ Sound Controller
+  platform: ESP32
+  board: esp32dev
+
+  includes:
+    - deej_udp.h
+
+  on_boot:
+    priority: 600
+    then:
+      - lambda: |-
+          deej_udp_begin(${udp_port});
+
+wifi:
+  ssid: ${wifi_ssid}
+  password: ${wifi_password}
+  fast_connect: true
+
+  # Si no conecta, levanta un AP de emergencia para reconfigurar
+  ap:
+    ssid: "DEEJ Fallback"
+    password: "deej1234"
+
+# OTA: flashear por WiFi sin cable USB
+ota:
+  password: "deej_ota"
+
+# Logs por red (ver en ESPHome dashboard)
+logger:
+  level: INFO
+
+# API desactivada (no usamos HA)
+api:
+  disabled: true
+
+# ── Sliders (ADC) ────────────────────────────────────────────────────────────
+sensor:
+  - platform: adc
+    pin: GPIO34
+    name: "Slider 0"
+    id: slider_0
+    attenuation: 11db          # necesario para leer hasta 3.3V en ESP32
+    update_interval: 50ms
+    filters:
+      - sliding_window_moving_average:
+          window_size: 8
+          send_every: 1
+      - lambda: return x * 1023.0;   # normalizar 0.0-1.0 → 0-1023
+      - delta: 8                     # solo notificar si cambia más de 8
+    on_value:
+      then:
+        - lambda: deej_send();
+
+  - platform: adc
+    pin: GPIO35
+    name: "Slider 1"
+    id: slider_1
+    attenuation: 11db
+    update_interval: 50ms
+    filters:
+      - sliding_window_moving_average:
+          window_size: 8
+          send_every: 1
+      - lambda: return x * 1023.0;
+      - delta: 8
+    on_value:
+      then:
+        - lambda: deej_send();
+
+  - platform: adc
+    pin: GPIO32
+    name: "Slider 2"
+    id: slider_2
+    attenuation: 11db
+    update_interval: 50ms
+    filters:
+      - sliding_window_moving_average:
+          window_size: 8
+          send_every: 1
+      - lambda: return x * 1023.0;
+      - delta: 8
+    on_value:
+      then:
+        - lambda: deej_send();
+
+# ── Encoder rotatorio ─────────────────────────────────────────────────────────
+# El encoder incrementa/decrementa un número template
+number:
+  - platform: template
+    name: "Mic Volume"
+    id: mic_volume
+    min_value: 0
+    max_value: 1023
+    step: 1
+    optimistic: true
+    initial_value: 512
+    restore_value: true
+    on_value:
+      then:
+        - lambda: deej_send();
+
+# ── Botón del encoder (mute toggle) ──────────────────────────────────────────
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO27
+      mode: INPUT_PULLUP
+      inverted: true
+    name: "Mute Button"
+    id: mute_btn
+    filters:
+      - delayed_on: 10ms    # debounce
+    on_press:
+      then:
+        - lambda: |-
+            auto sw = id(mute_switch);
+            sw->toggle();
+
+switch:
+  - platform: template
+    name: "Mute"
+    id: mute_switch
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      then:
+        - lambda: deej_send();
+    on_turn_off:
+      then:
+        - lambda: deej_send();
+
+# ── Encoder CLK/DT ────────────────────────────────────────────────────────────
+# ESPHome no tiene componente encoder nativo para volume, usamos un rotary_encoder
+sensor:
+  - platform: rotary_encoder
+    name: "Encoder"
+    id: enc
+    pin_a: GPIO25
+    pin_b: GPIO26
+    resolution: 1
+    on_clockwise:
+      then:
+        - number.set:
+            id: mic_volume
+            value: !lambda |-
+              return min(1023.0f, id(mic_volume).state + 40);
+    on_counter_clockwise:
+      then:
+        - number.set:
+            id: mic_volume
+            value: !lambda |-
+              return max(0.0f, id(mic_volume).state - 40);

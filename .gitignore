@@ -1,0 +1,7 @@
+build/
+dist/
+configurator/__pycache__/
+configurator/*.spec
+config.json
+*.pyc
+tools/
